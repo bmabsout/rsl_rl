@@ -246,6 +246,10 @@ PPO
      - dict | None
      - ``None``
      - Optional symmetry extension configuration.
+   * - ``caps_cfg``
+     - dict | None
+     - ``None``
+     - Optional CAPS extension configuration.
    * - ``grad_reduce_bucket_mb``
      - float
      - ``25``
@@ -415,6 +419,10 @@ SAC
      - dict | None
      - ``None``
      - Optional symmetry extension configuration.
+   * - ``caps_cfg``
+     - dict | None
+     - ``None``
+     - Optional CAPS extension configuration.
    * - ``grad_reduce_bucket_mb``
      - float
      - ``25``
@@ -1109,8 +1117,8 @@ Extension Configuration
 -----------------------
 
 :class:`~rsl_rl.extensions.rnd.RandomNetworkDistillation` is compatible with :class:`~rsl_rl.algorithms.ppo.PPO`, and
-:class:`~rsl_rl.extensions.symmetry.Symmetry` is compatible with :class:`~rsl_rl.algorithms.ppo.PPO` and
-:class:`~rsl_rl.algorithms.sac.SAC`. :class:`~rsl_rl.extensions.learned_dynamics.LearnedDynamics` is compatible
+:class:`~rsl_rl.extensions.symmetry.Symmetry` and :class:`~rsl_rl.extensions.caps.CAPS` are compatible with
+:class:`~rsl_rl.algorithms.ppo.PPO` and :class:`~rsl_rl.algorithms.sac.SAC`. :class:`~rsl_rl.extensions.learned_dynamics.LearnedDynamics` is compatible
 with :class:`~rsl_rl.algorithms.shac.SHAC`.
 
 Random Network Distillation
@@ -1188,6 +1196,42 @@ Symmetry Augmentation
      - float
      - required
      - Coefficient for the symmetry loss.
+
+Action Policy Smoothness
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :class: no-wrap-type-column
+
+   * - Key
+     - Type
+     - Default
+     - Description
+   * - ``lambda_t``
+     - float
+     - ``0.01``
+     - Weight of the temporal smoothness loss between the deterministic actions at consecutive states.
+   * - ``lambda_s``
+     - float
+     - ``0.05``
+     - Weight of the spatial smoothness loss between the deterministic actions at a state and at a perturbed copy.
+   * - ``perturbation_func``
+     - str | Callable | None
+     - ``None``
+     - Function that maps a batch of observations (a ``TensorDict``) to perturbed observations with the same structure
+       for the spatial loss, in raw observation units. Given as a callable or as an import string such as
+       ``"my_package.my_module:my_function"``. :func:`~rsl_rl.extensions.caps.gaussian_perturbation` creates Gaussian
+       noise on chosen terms, for example ``gaussian_perturbation(0.05, keys=["policy"])``. Defaults to
+       ``gaussian_perturbation(0.05)`` when the observations have a single term and is required otherwise, unless
+       ``lambda_s`` is 0.
+   * - ``action_distance_func``
+     - str | Callable | None
+     - ``None``
+     - Distance between deterministic actions used by both losses. It maps two batches of actions of shape
+       ``(batch_size, num_actions)`` to one distance per sample, of shape ``(batch_size,)``, and is given as a callable
+       or as an import string. Defaults to :func:`~rsl_rl.extensions.caps.euclidean_distance`, as in the paper. PPO
+       compares the means of the action distribution, and SAC compares actions in the normalized ``[-1, 1]`` range.
 
 .. _learned-dynamics-configuration:
 

@@ -17,6 +17,14 @@ Symmetry
    :undoc-members:
 
 
+CAPS
+----
+
+.. automodule:: rsl_rl.extensions.caps
+   :members:
+   :undoc-members:
+
+
 Learned Dynamics
 ----------------
 

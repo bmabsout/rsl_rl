@@ -434,6 +434,25 @@ class TestPPOLosses:
         assert losses["value"] == pytest.approx(expected, abs=1e-6)
 
 
+class TestCAPS:
+    """Tests for the CAPS extension in PPO."""
+
+    def test_update_reports_caps_losses(self) -> None:
+        """PPO adds the CAPS losses to the policy loss and reports them."""
+        ppo, obs = _build_ppo(caps_cfg={"lambda_t": 0.1, "lambda_s": 0.5})
+        with torch.no_grad():
+            for _ in range(NUM_STEPS):
+                ppo.act(obs)
+                obs = make_obs(NUM_ENVS, OBS_DIM)
+                ppo.process_env_step(obs, torch.zeros(NUM_ENVS), torch.zeros(NUM_ENVS), {})
+            ppo.compute_returns(obs)
+
+        losses, _ = ppo.update()
+
+        assert losses["caps_temporal"] > 0.0
+        assert losses["caps_spatial"] > 0.0
+
+
 class TestAdaptiveLearningRate:
     """Tests for adaptive KL-based learning rate scheduling."""
 

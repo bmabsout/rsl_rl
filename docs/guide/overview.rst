@@ -134,6 +134,15 @@ Extensions
    :class:`~rsl_rl.algorithms.ppo.PPO` and :class:`~rsl_rl.algorithms.sac.SAC` algorithms. For more details, please
    check `this paper <https://arxiv.org/abs/2403.04359>`__.
 
+:class:`~rsl_rl.extensions.caps.CAPS`
+   Conditioning for Action Policy Smoothness (CAPS) adds two regularization terms to the policy loss: a temporal term
+   that penalizes the distance between the deterministic actions at consecutive states, and a spatial term that
+   penalizes the distance between the deterministic actions at a state and at a randomly perturbed copy of it. This
+   reduces high-frequency oscillations in the control signal, which matters for sim-to-real transfer where jittery
+   actions cause motor heating and wear. This extension is compatible with the :class:`~rsl_rl.algorithms.ppo.PPO` and
+   :class:`~rsl_rl.algorithms.sac.SAC` algorithms. For more details, please check
+   `this paper <https://arxiv.org/abs/2012.06644>`__.
+
 :class:`~rsl_rl.extensions.learned_dynamics.LearnedDynamics`
    Fits a world model to sequences of simulator transitions from replay. SHAC uses the model to generate
    differentiable rollouts from sampled states.

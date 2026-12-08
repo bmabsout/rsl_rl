@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from tensordict import TensorDict
 
 from rsl_rl.env import VecEnv
-from rsl_rl.extensions import Symmetry, resolve_symmetry_config
+from rsl_rl.extensions import CAPS, Symmetry, resolve_symmetry_config
 from rsl_rl.models import MLPModel, QCNNModel, QMLPModel
 from rsl_rl.modules import EmpiricalNormalization, SquashedGaussianDistribution
 from rsl_rl.storage import ReplayBuffer
@@ -97,6 +97,7 @@ class SAC:
         device: str = "cpu",
         # Symmetry parameters
         symmetry_cfg: dict | None = None,
+        caps_cfg: dict | None = None,
         # Distributed training parameters
         multi_gpu_cfg: dict | None = None,
         grad_reduce_bucket_mb: float = 25,
@@ -138,6 +139,7 @@ class SAC:
 
         # Symmetry extension
         self.symmetry = Symmetry(**symmetry_cfg) if symmetry_cfg is not None else None
+        self.caps = CAPS(**caps_cfg) if caps_cfg is not None else None
 
         # SAC components
         self.actor = actor.to(self.device)
@@ -347,7 +349,7 @@ class SAC:
 
         # Count actor updates separately for averaging actor losses and entropy
         actor_updates = sum((phase + i) % self.actor_update_interval == 0 for i in range(self.num_updates))
-        actor_keys = ("actor", "alpha", "entropy", "symmetry")
+        actor_keys = ("actor", "alpha", "entropy", "symmetry", "caps_temporal", "caps_spatial")
         stat_names = {
             "entropy": "Model/mean_policy_entropy",
             "q_value": "Model/mean_critic_q_value",
@@ -714,6 +716,21 @@ class SAC:
                 if self.symmetry.use_mirror_loss:
                     actor_loss = actor_loss + self.symmetry.mirror_loss_coeff * symmetry_loss
 
+            caps_losses = None
+            if self.caps is not None:
+                caps_batch = self.storage.sample(self.batch_size, length=1)
+                with _BatchNormMode(self._actor_batch_norms, training=False):
+                    caps_losses = self.caps.compute_loss(
+                        self.actor,
+                        CAPS.Batch(
+                            caps_batch.observations,
+                            caps_batch.next_observations,
+                            torch.ones(self.batch_size, device=self.device),
+                        ),
+                        action_transform=self._normalize_actions,
+                    )
+                actor_loss = actor_loss + self.caps.lambda_t * caps_losses[0] + self.caps.lambda_s * caps_losses[1]
+
         # Apply the gradients for the actor
         self.actor_optimizer.zero_grad(set_to_none=True)
         actor_loss.backward()
@@ -737,6 +754,9 @@ class SAC:
         metrics = {"actor": actor_loss.detach(), "alpha": alpha_loss.detach(), "entropy": entropy}
         if symmetry_loss is not None:
             metrics["symmetry"] = symmetry_loss.detach()
+        if caps_losses is not None:
+            metrics["caps_temporal"] = caps_losses[0].detach()
+            metrics["caps_spatial"] = caps_losses[1].detach()
         return metrics
 
     def _update_critics(self, batch: _Batch) -> dict[str, torch.Tensor]:

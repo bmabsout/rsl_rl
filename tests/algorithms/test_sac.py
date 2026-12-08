@@ -447,6 +447,17 @@ def test_symmetry_replay_endpoints_and_actor_loss(augmentation: bool) -> None:
     assert torch.isfinite(torch.tensor(losses["symmetry"]))
 
 
+def test_caps_actor_loss() -> None:
+    """CAPS adds smoothness losses to the actor update and reports them."""
+    cfg = _make_train_cfg()
+    cfg["algorithm"]["caps_cfg"] = {"lambda_t": 0.1, "lambda_s": 0.5}
+    runner = OffPolicyRunner(DummyEnv(), cfg)
+    runner.learn(2)
+    losses, _ = runner.alg.update()
+    assert losses["caps_temporal"] > 0.0
+    assert losses["caps_spatial"] > 0.0
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required for graph capture")
 def test_cuda_graph_delayed_actor_and_resume() -> None:
     """The captured update graph can train, reload eager state and resume under the inherited runner."""

@@ -12,7 +12,13 @@ from itertools import chain
 from tensordict import TensorDict
 
 from rsl_rl.env import VecEnv
-from rsl_rl.extensions import RandomNetworkDistillation, Symmetry, resolve_rnd_config, resolve_symmetry_config
+from rsl_rl.extensions import (
+    CAPS,
+    RandomNetworkDistillation,
+    Symmetry,
+    resolve_rnd_config,
+    resolve_symmetry_config,
+)
 from rsl_rl.models import MLPModel
 from rsl_rl.storage import RolloutStorage
 from rsl_rl.utils import (
@@ -62,6 +68,7 @@ class PPO:
         rnd_cfg: dict | None = None,
         # Symmetry parameters
         symmetry_cfg: dict | None = None,
+        caps_cfg: dict | None = None,
         # Distributed training parameters
         multi_gpu_cfg: dict | None = None,
         grad_reduce_bucket_mb: float = 25,
@@ -93,6 +100,10 @@ class PPO:
         if symmetry_cfg is not None and (actor.is_recurrent or critic.is_recurrent):
             raise ValueError("Symmetry augmentation is not supported for recurrent policies.")
         self.symmetry = Symmetry(**symmetry_cfg) if symmetry_cfg else None
+
+        if caps_cfg and actor.is_recurrent:
+            raise ValueError("CAPS is not supported for recurrent policies.")
+        self.caps = CAPS(**caps_cfg) if caps_cfg else None
 
         # PPO components
         self.actor = actor.to(self.device)
@@ -174,6 +185,8 @@ class PPO:
     def compute_returns(self, obs: TensorDict) -> None:
         """Compute return and advantage targets from stored transitions."""
         st = self.storage
+        if self.caps:
+            self.caps.record_last_observations(obs)
         # Compute values for the last step
         critic_hidden_state = self.critic.get_hidden_state()
         last_values = self.critic(obs).detach()
@@ -207,6 +220,13 @@ class PPO:
         mean_rnd_loss = 0 if self.rnd else None
         # Symmetry loss
         mean_symmetry_loss = 0 if self.symmetry else None
+        mean_caps_temporal_loss = 0 if self.caps else None
+        mean_caps_spatial_loss = 0 if self.caps else None
+        caps_generator = (
+            self.caps.mini_batch_generator(self.storage, self.num_mini_batches, self.num_learning_epochs)
+            if self.caps
+            else None
+        )
 
         # Get mini-batch generator
         if self.actor.is_recurrent or self.critic.is_recurrent:
@@ -304,6 +324,10 @@ class PPO:
                     if self.symmetry.use_mirror_loss:
                         loss = loss + self.symmetry.mirror_loss_coeff * symmetry_loss
 
+                if self.caps:
+                    caps_temporal_loss, caps_spatial_loss = self.caps.compute_loss(self.actor, next(caps_generator))  # type: ignore
+                    loss = loss + self.caps.lambda_t * caps_temporal_loss + self.caps.lambda_s * caps_spatial_loss
+
             # Compute the gradients for PPO
             self.optimizer.zero_grad()
             loss.backward()
@@ -334,6 +358,9 @@ class PPO:
             # Symmetry loss
             if mean_symmetry_loss is not None:
                 mean_symmetry_loss += symmetry_loss.item()
+            if mean_caps_temporal_loss is not None:
+                mean_caps_temporal_loss += caps_temporal_loss.item()
+                mean_caps_spatial_loss += caps_spatial_loss.item()
 
         # Update the normalizers
         obs = self.storage.observations.flatten(0, 1)
@@ -351,6 +378,9 @@ class PPO:
             mean_rnd_loss /= num_updates
         if mean_symmetry_loss is not None:
             mean_symmetry_loss /= num_updates
+        if mean_caps_temporal_loss is not None:
+            mean_caps_temporal_loss /= num_updates
+            mean_caps_spatial_loss /= num_updates
 
         # Construct the loss dictionary
         loss_dict = {
@@ -362,6 +392,9 @@ class PPO:
             loss_dict["rnd"] = mean_rnd_loss
         if self.symmetry:
             loss_dict["symmetry"] = mean_symmetry_loss
+        if self.caps:
+            loss_dict["caps_temporal"] = mean_caps_temporal_loss
+            loss_dict["caps_spatial"] = mean_caps_spatial_loss
 
         # Construct the stats dictionary
         stats_dict = {
